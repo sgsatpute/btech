@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import time
 
 from PIL import Image, ImageDraw
 import streamlit as st
@@ -220,6 +221,8 @@ if reset_clicked:
     st.session_state.sim_key = (st.session_state.scenario, int(st.session_state.seed))
     st.session_state.trail = []
     st.session_state.mission_running = False
+    st.session_state.live_accumulator = 0.0
+    st.session_state.live_last_wall = None
     st.session_state.pop("comparison", None)
 if plan_clicked:
     sim.planner_name = st.session_state.planner
@@ -227,12 +230,19 @@ if plan_clicked:
     sim.plan()
 if step_clicked:
     st.session_state.mission_running = False
+    st.session_state.live_accumulator = 0.0
+    st.session_state.live_last_wall = None
     sim.gnss_mode = st.session_state.gnss
     sim.step()
 if run_clicked:
     st.session_state.mission_running = not st.session_state.get("mission_running", False)
     if st.session_state.mission_running:
         sim.gnss_mode = st.session_state.gnss
+        st.session_state.live_last_wall = time.monotonic()
+        st.session_state.live_accumulator = 0.0
+    else:
+        st.session_state.live_last_wall = None
+        st.session_state.live_accumulator = 0.0
 if obstacle_clicked:
     x = round(sim.truth.x + 4 * math.cos(sim.truth.yaw))
     y = round(sim.truth.y - 4 * math.sin(sim.truth.yaw))
@@ -266,10 +276,20 @@ def render_dashboard():
     live_sim = st.session_state.sim
     if st.session_state.get("mission_running", False):
         live_sim.gnss_mode = st.session_state.gnss
-        finished = advance(live_sim, 1)
+        now = time.monotonic()
+        previous = st.session_state.get("live_last_wall") or now
+        elapsed = min(max(0.0, now - previous), 0.5)
+        st.session_state.live_last_wall = now
+        accumulator = st.session_state.get("live_accumulator", 0.0) + elapsed
+        tick_period = live_sim.dwa.dt
+        ticks_due = min(5, int(accumulator / tick_period))
+        st.session_state.live_accumulator = accumulator - ticks_due * tick_period
+        finished = advance(live_sim, ticks_due) if ticks_due else False
         st.session_state.trail = (st.session_state.get("trail", []) + [(live_sim.filter.x, live_sim.filter.y)])[-120:]
         if finished:
             st.session_state.mission_running = False
+            st.session_state.live_last_wall = None
+            st.session_state.live_accumulator = 0.0
             st.rerun()
     else:
         current = (live_sim.filter.x, live_sim.filter.y)
@@ -282,8 +302,8 @@ def render_dashboard():
         status, status_color = "GOAL REACHED", "#68d6a4"
     elif st.session_state.get("mission_running", False):
         status, status_color = "MISSION RUNNING", "#68d6a4"
-    elif live_sim.tick_count >= 6000:
-        status, status_color = "STEP LIMIT", "#f5bd62"
+    elif live_sim.tick_count >= 10 * 60:
+        status, status_color = "TIME LIMIT REACHED", "#f5bd62"
     else:
         status, status_color = (live_sim.last_plan.upper(), "#68d6a4" if live_sim.path else "#f0646e")
     # Build all changing content from this single simulation snapshot. The
