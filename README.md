@@ -49,12 +49,12 @@ Each control interval now advances moving obstacles, takes a fresh onboard-style
 ## Dashboard controls and displays
 
 - **Scenario:** obstacle course, narrow passage, dynamic crossing, cluttered field, or rough terrain with an explicitly supplied synthetic terrain prior.
-- **Global planner:** Dijkstra, A*, persistent D* Lite, or D*LHACA-inspired.
+- **Planner to evaluate:** Dijkstra, A*, persistent D* Lite, or D*LHACA-inspired. **Plan route** and **Compare planners** use this selection. For reliable closed-loop motion, **Step** and **Start / Pause Mission** use D* Lite as the live route supervisor and show the selected planner beside it in the status card. This keeps the baseline planners available for evaluation while the moving-obstacle mission continues to replan incrementally.
 - **Cost weights α / β:** tune terrain cost and map uncertainty/risk in both global route planning and DWA's short-horizon trajectory scoring.
 - **GNSS condition:** nominal, degraded/noisy with dropouts, or outage.
 - **Repeatable seed:** controls generated sensor noise and scenario repeatability.
-- **Plan / Replan:** calculate a route from estimated current grid cell to the goal.
-- **Step / Start / Pause:** advance one 0.1-second simulation interval or run continuously.
+- **Plan route:** calculate a route with the selected evaluation planner from the estimated current cell to the goal. Planning pauses a running mission so the selected route is visible.
+- **Step / Start / Pause:** advance one 0.1-second interval or run continuously under D* Lite live supervision. The banner and planner card identify the active live planner.
 - **Insert obstacle ahead:** add an obstacle to the truth world; range scans must observe it before mapping/planning respond.
 - **Compare planners:** compare four global methods on the same observed-map snapshot. D* Lite instances are fresh for the side-by-side benchmark; the running mission planner retains its own search state.
 - **Export run data (CSV):** save pose truth/estimate, covariance, speed, GNSS mode, planner timing, collisions and route metrics.

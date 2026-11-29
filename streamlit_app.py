@@ -98,6 +98,7 @@ def get_sim() -> NavigationSimulation:
     if configure_sim(sim):
         sim.plan()
         st.session_state.pop("comparison", None)
+        st.session_state.recovery_from = ""
         if sim.path:
             st.session_state.mission_stop_reason = ""
         st.session_state.no_route_streak = 0
@@ -198,11 +199,43 @@ def advance(sim: NavigationSimulation, ticks: int) -> str:
     return ""
 
 
+def recover_with_dstar(sim: NavigationSimulation) -> bool:
+    """Restore live D* Lite supervision after a route loss."""
+    selected = st.session_state.planner_selection
+    if selected == "D* Lite":
+        return False
+    if sim.planner_name == "D* Lite" and st.session_state.get("recovery_from") == selected:
+        return bool(sim.path)
+    sim.planner_name = "D* Lite"
+    sim.alpha, sim.beta = st.session_state.alpha, st.session_state.beta
+    sim.plan()
+    st.session_state.recovery_from = selected
+    if sim.path:
+        st.session_state.mission_stop_reason = ""
+        st.session_state.no_route_streak = 0
+        return True
+    return False
+
+
+def prepare_live_route(sim: NavigationSimulation) -> bool:
+    """Prepare a robust incremental route for closed-loop mission movement."""
+    selected = st.session_state.planner_selection
+    if selected == "D* Lite":
+        st.session_state.recovery_from = ""
+        return bool(sim.path)
+    sim.planner_name = "D* Lite"
+    sim.alpha, sim.beta = st.session_state.alpha, st.session_state.beta
+    sim.plan()
+    st.session_state.recovery_from = selected
+    return bool(sim.path)
+
+
 with st.sidebar:
     st.markdown('<div class="side-brand">FIELDLAB</div><div class="side-sub">ONBOARD UGV NAVIGATION</div>', unsafe_allow_html=True)
     st.markdown('<div class="side-section">Mission setup</div>', unsafe_allow_html=True)
     st.selectbox("Scenario", SCENARIOS, key="scenario")
-    st.selectbox("Global planner", PLANNERS, key="planner_selection")
+    st.selectbox("Planner to evaluate", PLANNERS, key="planner_selection",
+                 help="Plan route and Compare planners evaluate this selection. Live movement uses D* Lite route supervision to replan as onboard sensor readings change.")
     st.selectbox("GNSS condition", GNSS_MODES, key="gnss")
     st.number_input("Repeatable seed", 0, 999999, 17, 1, key="seed")
     st.markdown('<div class="side-section">Mission actions</div>', unsafe_allow_html=True)
@@ -231,6 +264,10 @@ export_slot = st.empty()
 legend_slot = st.sidebar.empty()
 
 sim = get_sim()
+if st.session_state.get("mission_running", False) and not run_clicked:
+    # Widget changes cause a full page rerun. Re-establish the live supervisor
+    # before the timed fragment resumes movement.
+    prepare_live_route(sim)
 if reset_clicked:
     sim = make_sim(st.session_state.scenario, int(st.session_state.seed))
     st.session_state.sim = sim
@@ -241,19 +278,25 @@ if reset_clicked:
     st.session_state.live_last_wall = None
     st.session_state.mission_stop_reason = ""
     st.session_state.no_route_streak = 0
+    st.session_state.recovery_from = ""
     st.session_state.pop("comparison", None)
 if plan_clicked:
+    st.session_state.mission_running = False
+    st.session_state.live_last_wall = None
+    st.session_state.live_accumulator = 0.0
     sim.planner_name = st.session_state.planner_selection
     sim.alpha, sim.beta = st.session_state.alpha, st.session_state.beta
     sim.plan()
     st.session_state.mission_stop_reason = "" if sim.path else "no_route"
     st.session_state.no_route_streak = 0
+    st.session_state.recovery_from = ""
 if step_clicked:
     st.session_state.mission_running = False
     st.session_state.live_accumulator = 0.0
     st.session_state.live_last_wall = None
     st.session_state.mission_stop_reason = ""
     st.session_state.no_route_streak = 0
+    prepare_live_route(sim)
     sim.gnss_mode = st.session_state.gnss
     sim.step()
 if run_clicked:
@@ -263,15 +306,17 @@ if run_clicked:
         st.session_state.live_accumulator = 0.0
         st.session_state.mission_stop_reason = "paused"
         st.session_state.no_route_streak = 0
-    elif not sim.path:
-        st.session_state.mission_running = False
-        st.session_state.mission_stop_reason = "no_route"
     else:
-        st.session_state.mission_running = True
-        sim.gnss_mode = st.session_state.gnss
-        st.session_state.live_last_wall = time.monotonic()
-        st.session_state.live_accumulator = 0.0
-        st.session_state.mission_stop_reason = ""
+        if prepare_live_route(sim):
+            st.session_state.mission_running = True
+            sim.gnss_mode = st.session_state.gnss
+            st.session_state.live_last_wall = time.monotonic()
+            st.session_state.live_accumulator = 0.0
+            st.session_state.mission_stop_reason = ""
+            st.session_state.no_route_streak = 0
+        else:
+            st.session_state.mission_running = False
+            st.session_state.mission_stop_reason = "no_route"
         st.session_state.no_route_streak = 0
 if obstacle_clicked:
     x = round(sim.truth.x + 4 * math.cos(sim.truth.yaw))
@@ -280,8 +325,12 @@ if obstacle_clicked:
         sim.world.static.add((x, y))
     sim.scan()
     sim.plan()
+    if st.session_state.get("mission_running", False):
+        prepare_live_route(sim)
     st.session_state.mission_stop_reason = "" if sim.path else "no_route"
     st.session_state.no_route_streak = 0
+    if not st.session_state.get("mission_running", False):
+        st.session_state.recovery_from = ""
 if compare_clicked:
     results = compare_planners(sim.occupancy.to_planner_grid(terrain_layer=sim.world.terrain),
                                sim._start(), sim.goal, sim.alpha, sim.beta)
@@ -291,8 +340,7 @@ if compare_clicked:
         "Expanded": r.expanded, "Time (ms)": round(r.elapsed_ms, 3),
     } for r in results]
 
-# Sidebar items are written in a stable order before the periodic fragment
-# updates the sensor placeholder.
+# Sidebar legend remains static while live telemetry updates in the main panel.
 legend_slot.markdown('<div class="side-section">Map legend</div><div class="legend">Blue triangle  fused pose<br>Gray trail  estimated history<br>Green  observed free<br>Red  occupied estimate<br>Slate  unknown<br>Amber  terrain prior<br>Cyan  global route<br>Yellow  DWA rollout<br>Orange outline  truth debug</div>', unsafe_allow_html=True)
 if sim.log:
     buffer = io.StringIO()
@@ -319,8 +367,12 @@ def render_dashboard():
         finish_reason = advance(live_sim, ticks_due) if ticks_due else ""
         st.session_state.trail = (st.session_state.get("trail", []) + [(live_sim.filter.x, live_sim.filter.y)])[-120:]
         if finish_reason == "no_route":
-            st.session_state.no_route_streak = st.session_state.get("no_route_streak", 0) + 1
-            if st.session_state.no_route_streak >= 50:
+            recovered = recover_with_dstar(live_sim)
+            if recovered:
+                st.session_state.no_route_streak = 0
+            else:
+                st.session_state.no_route_streak = st.session_state.get("no_route_streak", 0) + 1
+            if not live_sim.path and st.session_state.no_route_streak >= 50:
                 st.session_state.mission_running = False
                 st.session_state.live_last_wall = None
                 st.session_state.live_accumulator = 0.0
@@ -344,7 +396,9 @@ def render_dashboard():
     if goal_reached:
         status, status_class = "MISSION COMPLETE · GOAL REACHED", ""
     elif st.session_state.get("mission_running", False) and st.session_state.get("no_route_streak", 0):
-        status, status_class = f"LIVE SIMULATION · WAITING FOR ROUTE · {st.session_state.no_route_streak}/50", "paused"
+        status, status_class = f"LIVE SIMULATION · D* LITE RECOVERY · WAITING {st.session_state.no_route_streak}/50", "paused"
+    elif st.session_state.get("mission_running", False) and st.session_state.get("recovery_from"):
+        status, status_class = f"LIVE SIMULATION · D* LITE SUPERVISING {st.session_state.recovery_from} · STEP {live_sim.tick_count}", ""
     elif st.session_state.get("mission_running", False):
         status, status_class = f"LIVE SIMULATION · RUNNING · STEP {live_sim.tick_count}", ""
     elif st.session_state.get("mission_stop_reason") == "no_route" or (not live_sim.path and live_sim.tick_count):
@@ -375,7 +429,8 @@ def render_dashboard():
     pose_col, planner_col = st.columns(2)
     with pose_col:
         telemetry_card("POSE FUSION", f"x {live_sim.filter.x*CELL_M:.2f} m   y {live_sim.filter.y*CELL_M:.2f} m\nσxy {live_sim.filter.position_sigma*CELL_M:.2f} m · {live_sim.gnss_mode}\n{gps_text}")
-        telemetry_card("GLOBAL PLANNER", f"{live_sim.planner_name} · α {live_sim.alpha:.2f} / β {live_sim.beta:.2f}\n{len(live_sim.path)} cells · {live_sim.plan_ms:.2f} ms\n{live_sim.expanded} nodes expanded")
+        planner_label = (f"Live D* Lite · selected: {st.session_state.recovery_from}" if st.session_state.get("recovery_from") else live_sim.planner_name)
+        telemetry_card("GLOBAL PLANNER", f"{planner_label} · α {live_sim.alpha:.2f} / β {live_sim.beta:.2f}\n{len(live_sim.path)} cells · {live_sim.plan_ms:.2f} ms\n{live_sim.expanded} nodes expanded")
     with planner_col:
         telemetry_card("LOCAL CONTROL", f"v {live_sim.actual_v:.2f} cells/s · ω {live_sim.actual_omega:.2f} rad/s\nDWA target {live_sim.target_v:.2f} · PID active\nEncoder Δ {live_sim.latest_encoder_distance_cells*CELL_M:.3f} m · gyro Δ {math.degrees(live_sim.latest_gyro_yaw_delta_rad):.2f}°")
         telemetry_card("MISSION HEALTH", f"Map {live_sim.observed_fraction*100:.0f}% observed · IoU {live_sim.map_iou:.2f}\n{live_sim.collisions} collision stops · {live_sim.replans} replans\nPose RMSE {live_sim.localization_rmse*CELL_M:.2f} m · step {live_sim.tick_count}")
