@@ -53,15 +53,15 @@ footer{visibility:hidden}
 </style>
 """, unsafe_allow_html=True)
 
-PLANNERS = ("Dijkstra", "A*", "D* Lite", "D*LHACA-inspired")
+PLANNERS = ("D* Lite", "Dijkstra", "A*", "D*LHACA-inspired")
 GNSS_MODES = ("Nominal GPS", "Degraded GPS", "GPS outage")
 
 
 def configure_sim(sim: NavigationSimulation) -> bool:
-    changed = (sim.planner_name != st.session_state.planner or
+    changed = (sim.planner_name != st.session_state.planner_selection or
                sim.gnss_mode != st.session_state.gnss or
                sim.alpha != st.session_state.alpha or sim.beta != st.session_state.beta)
-    sim.planner_name = st.session_state.planner
+    sim.planner_name = st.session_state.planner_selection
     sim.gnss_mode = st.session_state.gnss
     sim.alpha = st.session_state.alpha
     sim.beta = st.session_state.beta
@@ -184,7 +184,7 @@ with st.sidebar:
     st.markdown('<div class="side-brand">FIELDLAB</div><div class="side-sub">ONBOARD UGV NAVIGATION</div>', unsafe_allow_html=True)
     st.markdown('<div class="side-section">Mission setup</div>', unsafe_allow_html=True)
     st.selectbox("Scenario", SCENARIOS, key="scenario")
-    st.selectbox("Global planner", PLANNERS, key="planner")
+    st.selectbox("Global planner", PLANNERS, key="planner_selection")
     st.selectbox("GNSS condition", GNSS_MODES, key="gnss")
     st.number_input("Repeatable seed", 0, 999999, 17, 1, key="seed")
     st.markdown('<div class="side-section">Mission actions</div>', unsafe_allow_html=True)
@@ -225,7 +225,7 @@ if reset_clicked:
     st.session_state.live_last_wall = None
     st.session_state.pop("comparison", None)
 if plan_clicked:
-    sim.planner_name = st.session_state.planner
+    sim.planner_name = st.session_state.planner_selection
     sim.alpha, sim.beta = st.session_state.alpha, st.session_state.beta
     sim.plan()
 if step_clicked:
