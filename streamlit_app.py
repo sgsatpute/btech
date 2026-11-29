@@ -10,7 +10,6 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Polygon, Rectangle
 import numpy as np
 import streamlit as st
-from streamlit_autorefresh import st_autorefresh
 
 from mapping import OCCUPIED, UNKNOWN
 from planning import compare_planners
@@ -203,8 +202,6 @@ with st.sidebar:
     debug = st.checkbox("Show hidden world (debug)", value=False)
     st.markdown('<div class="side-section">Sensor telemetry</div>', unsafe_allow_html=True)
     st.markdown('<div class="sensor-head">VL53L5CX proxy · ranges in metres</div>', unsafe_allow_html=True)
-    st.markdown('<div class="side-section">Map legend</div>', unsafe_allow_html=True)
-    st.markdown('<div class="legend">Blue triangle  fused pose\nGray trail  estimated history\nGreen  observed free\nRed  occupied estimate\nSlate  unknown\nAmber  terrain prior\nCyan  global route\nYellow  DWA rollout\nOrange outline  truth debug</div>', unsafe_allow_html=True)
 
 st.markdown('<div class="topline"><div><span class="brand">FIELDLAB</span><span style="color:#a9b8ca;font-size:.75rem;margin-left:12px">/ AUTONOMOUS SYSTEMS RESEARCH</span></div></div>', unsafe_allow_html=True)
 
@@ -251,10 +248,18 @@ if compare_clicked:
         "Expanded": r.expanded, "Time (ms)": round(r.elapsed_ms, 3),
     } for r in results]
 
+@st.fragment(run_every=.25 if st.session_state.get("mission_running", False) else None)
+def render_sidebar_sensors():
+    live_sim = st.session_state.sim
+    st.markdown(sensor_grid_html(live_sim), unsafe_allow_html=True)
+    sonar_values = [f"{live_sim.sensors.last_sonar[i]*CELL_M:.2f}" if live_sim.sensors.last_sonar_valid[i] else "—" for i in range(3)]
+    st.markdown(f'<div class="sonar">Sonar m&nbsp;&nbsp; L {sonar_values[0]} &nbsp; F {sonar_values[1]} &nbsp; R {sonar_values[2]}</div>', unsafe_allow_html=True)
+
+
+@st.fragment(run_every=.25 if st.session_state.get("mission_running", False) else None)
 def render_dashboard():
     live_sim = st.session_state.sim
     if st.session_state.get("mission_running", False):
-        st_autorefresh(interval=250, key="mission_refresh")
         live_sim.gnss_mode = st.session_state.gnss
         finished = advance(live_sim, 1)
         st.session_state.trail = (st.session_state.get("trail", []) + [(live_sim.filter.x, live_sim.filter.y)])[-120:]
@@ -276,11 +281,6 @@ def render_dashboard():
     else:
         status, status_color = (live_sim.last_plan.upper(), "#68d6a4" if live_sim.path else "#f0646e")
     st.markdown(f'<div class="statusline" style="text-align:right;color:{status_color};padding:0 4px 7px">● {status}</div>', unsafe_allow_html=True)
-
-    with st.sidebar:
-        st.markdown(sensor_grid_html(live_sim), unsafe_allow_html=True)
-        sonar_values = [f"{live_sim.sensors.last_sonar[i]*CELL_M:.2f}" if live_sim.sensors.last_sonar_valid[i] else "—" for i in range(3)]
-        st.markdown(f'<div class="sonar">Sonar m&nbsp;&nbsp; L {sonar_values[0]} &nbsp; F {sonar_values[1]} &nbsp; R {sonar_values[2]}</div>', unsafe_allow_html=True)
 
     gps = live_sim.latest_gnss
     gps_text = f"GNSS fix {gps[0]*CELL_M:.2f}, {gps[1]*CELL_M:.2f} m" if gps else "GNSS: no fix this tick"
@@ -323,6 +323,11 @@ def render_dashboard():
     if st.session_state.get("mission_running", False):
         st.markdown("<div style='color:#91a2b8;font: .68rem DM Mono,monospace;margin-top:6px'>LIVE SIMULATION · press Start / Pause Mission to pause</div>", unsafe_allow_html=True)
 
+
+with st.sidebar:
+    render_sidebar_sensors()
+    st.markdown('<div class="side-section">Map legend</div>', unsafe_allow_html=True)
+    st.markdown('<div class="legend">Blue triangle  fused pose\nGray trail  estimated history\nGreen  observed free\nRed  occupied estimate\nSlate  unknown\nAmber  terrain prior\nCyan  global route\nYellow  DWA rollout\nOrange outline  truth debug</div>', unsafe_allow_html=True)
 
 render_dashboard()
 
