@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.streamlit/secrets.toml
+.DS_Store
+results/navigation_experiments.csv
+results/EXPERIMENT_SUMMARY.md
+results/localization_rmse_by_planner.svg

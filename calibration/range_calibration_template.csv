@@ -1,0 +1,9 @@
+sensor,ground_truth_m,measured_m
+VL53L5CX,0.25,
+VL53L5CX,0.50,
+VL53L5CX,1.00,
+VL53L5CX,1.50,
+HC-SR04-front,0.25,
+HC-SR04-front,0.50,
+HC-SR04-front,1.00,
+HC-SR04-front,1.50,
