@@ -265,6 +265,7 @@ def render_dashboard():
         st.session_state.trail = (st.session_state.get("trail", []) + [(live_sim.filter.x, live_sim.filter.y)])[-120:]
         if finished:
             st.session_state.mission_running = False
+            st.rerun()
     else:
         current = (live_sim.filter.x, live_sim.filter.y)
         trail = st.session_state.get("trail", [])
