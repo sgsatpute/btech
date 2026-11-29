@@ -52,6 +52,7 @@ button[kind="secondary"]{background:#1a283a!important;border:1px solid #31465e!i
 .mission-banner.paused{background:#202333;border-color:#4b5269;border-left-color:#f5bd62;color:#f6eacb}
 .mission-banner.ready{background:#121c2b;border-color:#25354a;border-left-color:#55a0ff;color:#c8d8ed}
 .mission-banner.stopped{background:#2a1d27;border-color:#603842;border-left-color:#f0646e;color:#ffe1e3}
+.st-key-live_map [data-testid="stImageContainer"]{display:flex;justify-content:center;width:100%}
 .st-key-live_map [data-testid="stImageContainer"] img{display:block!important;width:min(100%,768px)!important;max-width:100%;height:auto;margin:0 auto;image-rendering:pixelated}
 .block-container div[data-testid="stHorizontalBlock"],.block-container div[data-testid="column"]{min-width:0}
 .footer{color:#708199;font-size:.63rem;font-weight:700;letter-spacing:.07em;border-top:1px solid var(--edge);padding-top:8px;margin-top:9px}
