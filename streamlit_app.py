@@ -21,7 +21,7 @@ st.markdown("""
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
 :root{--bg:#0a101b;--panel:#121c2b;--edge:#25354a;--text:#e7edf5;--muted:#91a2b8;--teal:#38d6c2;--blue:#55a0ff;--cyan:#36c7d5;--yellow:#ffd166;--red:#f0646e;}
 .stApp{background:var(--bg);color:var(--text);font-family:'Manrope',sans-serif}
-.block-container{max-width:1780px;padding:1rem 1.3rem 1.5rem}
+.block-container{max-width:1780px;width:100%;min-width:0;box-sizing:border-box;padding:1rem 1.3rem 1.5rem}
 [data-testid="stSidebar"]{background:var(--panel);border-right:1px solid var(--edge)}
 [data-testid="stSidebar"]>div:first-child{padding-top:1rem}
 [data-testid="stMetric"]{background:var(--panel);border:1px solid var(--edge);border-radius:5px;padding:9px 12px;min-height:86px}
@@ -48,8 +48,20 @@ button[kind="secondary"]{background:#1a283a!important;border:1px solid #31465e!i
 .legend{color:#c5d1df;font-size:.68rem;line-height:1.75;white-space:pre-line}
 .map-shell{padding:0 5px 4px}
 .statusline{color:#68d6a4;font:700 .68rem 'DM Mono',monospace;letter-spacing:.04em}
+.mission-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 13px;margin:4px 0 10px;background:#102632;border:1px solid #24615f;border-left:4px solid #38d6c2;border-radius:5px;color:#d9f7f1;font:700 .78rem 'DM Mono',monospace}
+.mission-banner.paused{background:#202333;border-color:#4b5269;border-left-color:#f5bd62;color:#f6eacb}
+.mission-banner.ready{background:#121c2b;border-color:#25354a;border-left-color:#55a0ff;color:#c8d8ed}
+.mission-banner.stopped{background:#2a1d27;border-color:#603842;border-left-color:#f0646e;color:#ffe1e3}
+.st-key-live_map [data-testid="stImageContainer"] img{display:block!important;width:min(100%,768px)!important;max-width:100%;height:auto;margin:0 auto;image-rendering:pixelated}
+.block-container div[data-testid="stHorizontalBlock"],.block-container div[data-testid="column"]{min-width:0}
 .footer{color:#708199;font-size:.63rem;font-weight:700;letter-spacing:.07em;border-top:1px solid var(--edge);padding-top:8px;margin-top:9px}
 footer{visibility:hidden}
+@media(max-width:950px){
+ .block-container{padding:.8rem .75rem 1.2rem}
+ .block-container div[data-testid="stHorizontalBlock"]{flex-direction:column!important;flex-wrap:nowrap!important;gap:.55rem!important}
+ .block-container div[data-testid="column"]{width:100%!important;flex:1 1 100%!important}
+ .mission-banner{align-items:flex-start;flex-direction:column;gap:3px}
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -85,6 +97,9 @@ def get_sim() -> NavigationSimulation:
     if configure_sim(sim):
         sim.plan()
         st.session_state.pop("comparison", None)
+        if sim.path:
+            st.session_state.mission_stop_reason = ""
+        st.session_state.no_route_streak = 0
     return sim
 
 
@@ -173,11 +188,13 @@ def telemetry_card(label: str, value: str) -> None:
         st.markdown(f'<div style="color:#e7edf5;font:700 .83rem Manrope,sans-serif;white-space:pre-line;line-height:1.55;margin-top:5px">{value}</div>', unsafe_allow_html=True)
 
 
-def advance(sim: NavigationSimulation, ticks: int) -> bool:
+def advance(sim: NavigationSimulation, ticks: int) -> str:
     for _ in range(ticks):
         if sim.step():
-            return True
-    return False
+            return "goal_or_time_limit"
+        if not sim.path:
+            return "no_route"
+    return ""
 
 
 with st.sidebar:
@@ -201,14 +218,14 @@ with st.sidebar:
 st.markdown('<div class="topline"><div><span class="brand">FIELDLAB</span><span style="color:#a9b8ca;font-size:.75rem;margin-left:12px">/ AUTONOMOUS SYSTEMS RESEARCH</span></div></div>', unsafe_allow_html=True)
 
 st.markdown('<div class="side-section">Cost weights</div>', unsafe_allow_html=True)
-weight_a, weight_b, _ = st.columns([1.2, 1.2, 2.6])
+weight_a, weight_b = st.columns(2)
 with weight_a:
     st.slider("Terrain penalty · α", 0.0, 3.0, 1.0, .25, key="alpha")
 with weight_b:
     st.slider("Uncertainty / risk penalty · β", 0.0, 3.0, 1.0, .25, key="beta")
 
-# Fragments write into these stable slots so sensor readings and the map are
-# rendered from the same simulation tick without rerunning the static controls.
+# Keep file export outside the live fragment. Its download widget requires a
+# normal Streamlit page render, while simulation telemetry is refreshed below.
 export_slot = st.empty()
 legend_slot = st.sidebar.empty()
 
@@ -221,26 +238,40 @@ if reset_clicked:
     st.session_state.mission_running = False
     st.session_state.live_accumulator = 0.0
     st.session_state.live_last_wall = None
+    st.session_state.mission_stop_reason = ""
+    st.session_state.no_route_streak = 0
     st.session_state.pop("comparison", None)
 if plan_clicked:
     sim.planner_name = st.session_state.planner_selection
     sim.alpha, sim.beta = st.session_state.alpha, st.session_state.beta
     sim.plan()
+    st.session_state.mission_stop_reason = "" if sim.path else "no_route"
+    st.session_state.no_route_streak = 0
 if step_clicked:
     st.session_state.mission_running = False
     st.session_state.live_accumulator = 0.0
     st.session_state.live_last_wall = None
+    st.session_state.mission_stop_reason = ""
+    st.session_state.no_route_streak = 0
     sim.gnss_mode = st.session_state.gnss
     sim.step()
 if run_clicked:
-    st.session_state.mission_running = not st.session_state.get("mission_running", False)
-    if st.session_state.mission_running:
+    if st.session_state.get("mission_running", False):
+        st.session_state.mission_running = False
+        st.session_state.live_last_wall = None
+        st.session_state.live_accumulator = 0.0
+        st.session_state.mission_stop_reason = "paused"
+        st.session_state.no_route_streak = 0
+    elif not sim.path:
+        st.session_state.mission_running = False
+        st.session_state.mission_stop_reason = "no_route"
+    else:
+        st.session_state.mission_running = True
         sim.gnss_mode = st.session_state.gnss
         st.session_state.live_last_wall = time.monotonic()
         st.session_state.live_accumulator = 0.0
-    else:
-        st.session_state.live_last_wall = None
-        st.session_state.live_accumulator = 0.0
+        st.session_state.mission_stop_reason = ""
+        st.session_state.no_route_streak = 0
 if obstacle_clicked:
     x = round(sim.truth.x + 4 * math.cos(sim.truth.yaw))
     y = round(sim.truth.y - 4 * math.sin(sim.truth.yaw))
@@ -248,6 +279,8 @@ if obstacle_clicked:
         sim.world.static.add((x, y))
     sim.scan()
     sim.plan()
+    st.session_state.mission_stop_reason = "" if sim.path else "no_route"
+    st.session_state.no_route_streak = 0
 if compare_clicked:
     results = compare_planners(sim.occupancy.to_planner_grid(terrain_layer=sim.world.terrain),
                                sim._start(), sim.goal, sim.alpha, sim.beta)
@@ -282,13 +315,24 @@ def render_dashboard():
         tick_period = live_sim.dwa.dt
         ticks_due = min(5, int(accumulator / tick_period))
         st.session_state.live_accumulator = accumulator - ticks_due * tick_period
-        finished = advance(live_sim, ticks_due) if ticks_due else False
+        finish_reason = advance(live_sim, ticks_due) if ticks_due else ""
         st.session_state.trail = (st.session_state.get("trail", []) + [(live_sim.filter.x, live_sim.filter.y)])[-120:]
-        if finished:
+        if finish_reason == "no_route":
+            st.session_state.no_route_streak = st.session_state.get("no_route_streak", 0) + 1
+            if st.session_state.no_route_streak >= 50:
+                st.session_state.mission_running = False
+                st.session_state.live_last_wall = None
+                st.session_state.live_accumulator = 0.0
+                st.session_state.mission_stop_reason = "no_route"
+                st.rerun()
+        elif finish_reason:
             st.session_state.mission_running = False
             st.session_state.live_last_wall = None
             st.session_state.live_accumulator = 0.0
+            st.session_state.mission_stop_reason = finish_reason
             st.rerun()
+        else:
+            st.session_state.no_route_streak = 0
     else:
         current = (live_sim.filter.x, live_sim.filter.y)
         trail = st.session_state.get("trail", [])
@@ -297,26 +341,42 @@ def render_dashboard():
 
     goal_reached = math.hypot(live_sim.truth.x-live_sim.goal[0], live_sim.truth.y-live_sim.goal[1]) < .65
     if goal_reached:
-        status, status_color = "GOAL REACHED", "#68d6a4"
+        status, status_class = "MISSION COMPLETE · GOAL REACHED", ""
+    elif st.session_state.get("mission_running", False) and st.session_state.get("no_route_streak", 0):
+        status, status_class = f"LIVE SIMULATION · WAITING FOR ROUTE · {st.session_state.no_route_streak}/50", "paused"
     elif st.session_state.get("mission_running", False):
-        status, status_color = "MISSION RUNNING", "#68d6a4"
+        status, status_class = f"LIVE SIMULATION · RUNNING · STEP {live_sim.tick_count}", ""
+    elif st.session_state.get("mission_stop_reason") == "no_route" or (not live_sim.path and live_sim.tick_count):
+        status, status_class = "NO ROUTE · SELECT D* LITE OR REPLAN", "stopped"
     elif live_sim.tick_count >= 10 * 60:
-        status, status_color = "TIME LIMIT REACHED", "#f5bd62"
+        status, status_class = "MISSION STOPPED · TIME LIMIT", "stopped"
+    elif st.session_state.get("mission_stop_reason") == "paused":
+        status, status_class = f"MISSION PAUSED · STEP {live_sim.tick_count}", "paused"
+    elif live_sim.tick_count:
+        status, status_class = f"MISSION PAUSED · STEP {live_sim.tick_count}", "paused"
     else:
-        status, status_color = (live_sim.last_plan.upper(), "#68d6a4" if live_sim.path else "#f0646e")
-    # Build all changing content from this single simulation snapshot.
-    st.markdown(f'<div class="statusline" style="text-align:right;color:{status_color};padding:0 4px 7px">● {status}</div>', unsafe_allow_html=True)
+        status, status_class = "READY · PRESS START / PAUSE MISSION TO BEGIN", "ready"
+    # Keep mission state prominent and left-aligned so it remains visible on
+    # narrower Streamlit layouts.
+    st.markdown(f'<div class="mission-banner {status_class}"><span>{status}</span><span>SIM TIME {live_sim.tick_count * live_sim.dwa.dt:.1f} s</span></div>', unsafe_allow_html=True)
 
     gps = live_sim.latest_gnss
     gps_text = f"GNSS fix {gps[0]*CELL_M:.2f}, {gps[1]*CELL_M:.2f} m" if gps else "GNSS: no fix this tick"
-    card1, card2, card3, card4 = st.columns(4)
-    with card1:
+    with st.container(border=True):
+        maphead, mapmeta = st.columns([1, 2])
+        with maphead:
+            st.markdown('<div class="map-head" style="padding-left:5px">LOCAL OCCUPANCY MAP</div>', unsafe_allow_html=True)
+        with mapmeta:
+            st.markdown('<div class="map-head" style="justify-content:flex-end"><span class="map-meta">32 × 24 CELLS · 0.25 m RESOLUTION · RANGE-BASED UPDATES</span></div>', unsafe_allow_html=True)
+        with st.container(key="live_map"):
+            st.image(map_image(live_sim, debug), use_container_width=True)
+
+    pose_col, planner_col = st.columns(2)
+    with pose_col:
         telemetry_card("POSE FUSION", f"x {live_sim.filter.x*CELL_M:.2f} m   y {live_sim.filter.y*CELL_M:.2f} m\nσxy {live_sim.filter.position_sigma*CELL_M:.2f} m · {live_sim.gnss_mode}\n{gps_text}")
-    with card2:
         telemetry_card("GLOBAL PLANNER", f"{live_sim.planner_name} · α {live_sim.alpha:.2f} / β {live_sim.beta:.2f}\n{len(live_sim.path)} cells · {live_sim.plan_ms:.2f} ms\n{live_sim.expanded} nodes expanded")
-    with card3:
+    with planner_col:
         telemetry_card("LOCAL CONTROL", f"v {live_sim.actual_v:.2f} cells/s · ω {live_sim.actual_omega:.2f} rad/s\nDWA target {live_sim.target_v:.2f} · PID active\nEncoder Δ {live_sim.latest_encoder_distance_cells*CELL_M:.3f} m · gyro Δ {math.degrees(live_sim.latest_gyro_yaw_delta_rad):.2f}°")
-    with card4:
         telemetry_card("MISSION HEALTH", f"Map {live_sim.observed_fraction*100:.0f}% observed · IoU {live_sim.map_iou:.2f}\n{live_sim.collisions} collision stops · {live_sim.replans} replans\nPose RMSE {live_sim.localization_rmse*CELL_M:.2f} m · step {live_sim.tick_count}")
 
     with st.expander("ONBOARD SENSOR READINGS · VL53L5CX proxy and ultrasonic", expanded=False):
@@ -324,14 +384,6 @@ def render_dashboard():
         st.markdown(sensor_grid_html(live_sim), unsafe_allow_html=True)
         sonar_values = [f"{live_sim.sensors.last_sonar[i]*CELL_M:.2f}" if live_sim.sensors.last_sonar_valid[i] else "—" for i in range(3)]
         st.markdown(f'<div class="sonar">Sonar m&nbsp;&nbsp; L {sonar_values[0]} &nbsp; F {sonar_values[1]} &nbsp; R {sonar_values[2]}</div>', unsafe_allow_html=True)
-
-    with st.container(border=True):
-        maphead, mapmeta = st.columns([1, 2])
-        with maphead:
-            st.markdown('<div class="map-head" style="padding-left:5px">LOCAL OCCUPANCY MAP</div>', unsafe_allow_html=True)
-        with mapmeta:
-            st.markdown('<div class="map-head" style="justify-content:flex-end"><span class="map-meta">32 × 24 CELLS · 0.25 m RESOLUTION · RANGE-BASED UPDATES</span></div>', unsafe_allow_html=True)
-        st.image(map_image(live_sim, debug), use_container_width=True)
 
     if st.session_state.get("comparison"):
         with st.expander("Planner comparison · same estimated-map snapshot", expanded=True):
@@ -343,7 +395,5 @@ def render_dashboard():
     else:
         st.markdown(f'<div class="footer">SYNTHETIC SOFTWARE SIMULATION · SEED {live_sim.seed} · NOT CONNECTED TO A PHYSICAL UGV</div>', unsafe_allow_html=True)
 
-    if st.session_state.get("mission_running", False):
-        st.markdown("<div style='color:#91a2b8;font: .68rem DM Mono,monospace;margin-top:6px'>LIVE SIMULATION · press Start / Pause Mission to pause</div>", unsafe_allow_html=True)
 render_dashboard()
 
