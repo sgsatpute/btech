@@ -196,7 +196,7 @@ with st.sidebar:
     reset_clicked = st.button("Reset scenario", use_container_width=True)
     debug = st.checkbox("Show hidden world (debug)", value=False)
     st.markdown('<div class="side-section">Sensor telemetry</div>', unsafe_allow_html=True)
-    st.markdown('<div class="sensor-head">VL53L5CX proxy · ranges in metres</div>', unsafe_allow_html=True)
+    st.caption("Live ToF and sonar readings refresh with the main dashboard.")
 
 st.markdown('<div class="topline"><div><span class="brand">FIELDLAB</span><span style="color:#a9b8ca;font-size:.75rem;margin-left:12px">/ AUTONOMOUS SYSTEMS RESEARCH</span></div></div>', unsafe_allow_html=True)
 
@@ -209,8 +209,6 @@ with weight_b:
 
 # Fragments write into these stable slots so sensor readings and the map are
 # rendered from the same simulation tick without rerunning the static controls.
-sensor_slot = st.sidebar.empty()
-dashboard_slot = st.empty()
 export_slot = st.empty()
 legend_slot = st.sidebar.empty()
 
@@ -306,51 +304,46 @@ def render_dashboard():
         status, status_color = "TIME LIMIT REACHED", "#f5bd62"
     else:
         status, status_color = (live_sim.last_plan.upper(), "#68d6a4" if live_sim.path else "#f0646e")
-    # Build all changing content from this single simulation snapshot. The
-    # sidebar sensor panel and main dashboard are updated together below.
-    with st.sidebar:
-        with sensor_slot.container():
-            st.markdown(sensor_grid_html(live_sim), unsafe_allow_html=True)
-            sonar_values = [f"{live_sim.sensors.last_sonar[i]*CELL_M:.2f}" if live_sim.sensors.last_sonar_valid[i] else "—" for i in range(3)]
-            st.markdown(f'<div class="sonar">Sonar m&nbsp;&nbsp; L {sonar_values[0]} &nbsp; F {sonar_values[1]} &nbsp; R {sonar_values[2]}</div>', unsafe_allow_html=True)
+    # Build all changing content from this single simulation snapshot.
+    st.markdown(f'<div class="statusline" style="text-align:right;color:{status_color};padding:0 4px 7px">● {status}</div>', unsafe_allow_html=True)
 
-    with dashboard_slot.container():
-        st.markdown(f'<div class="statusline" style="text-align:right;color:{status_color};padding:0 4px 7px">● {status}</div>', unsafe_allow_html=True)
+    gps = live_sim.latest_gnss
+    gps_text = f"GNSS fix {gps[0]*CELL_M:.2f}, {gps[1]*CELL_M:.2f} m" if gps else "GNSS: no fix this tick"
+    card1, card2, card3, card4 = st.columns(4)
+    with card1:
+        telemetry_card("POSE FUSION", f"x {live_sim.filter.x*CELL_M:.2f} m   y {live_sim.filter.y*CELL_M:.2f} m\nσxy {live_sim.filter.position_sigma*CELL_M:.2f} m · {live_sim.gnss_mode}\n{gps_text}")
+    with card2:
+        telemetry_card("GLOBAL PLANNER", f"{live_sim.planner_name} · α {live_sim.alpha:.2f} / β {live_sim.beta:.2f}\n{len(live_sim.path)} cells · {live_sim.plan_ms:.2f} ms\n{live_sim.expanded} nodes expanded")
+    with card3:
+        telemetry_card("LOCAL CONTROL", f"v {live_sim.actual_v:.2f} cells/s · ω {live_sim.actual_omega:.2f} rad/s\nDWA target {live_sim.target_v:.2f} · PID active\nEncoder Δ {live_sim.latest_encoder_distance_cells*CELL_M:.3f} m · gyro Δ {math.degrees(live_sim.latest_gyro_yaw_delta_rad):.2f}°")
+    with card4:
+        telemetry_card("MISSION HEALTH", f"Map {live_sim.observed_fraction*100:.0f}% observed · IoU {live_sim.map_iou:.2f}\n{live_sim.collisions} collision stops · {live_sim.replans} replans\nPose RMSE {live_sim.localization_rmse*CELL_M:.2f} m · step {live_sim.tick_count}")
 
-        gps = live_sim.latest_gnss
-        gps_text = f"GNSS fix {gps[0]*CELL_M:.2f}, {gps[1]*CELL_M:.2f} m" if gps else "GNSS: no fix this tick"
-        card1, card2, card3, card4 = st.columns(4)
-        with card1:
-            telemetry_card("POSE FUSION", f"x {live_sim.filter.x*CELL_M:.2f} m   y {live_sim.filter.y*CELL_M:.2f} m\nσxy {live_sim.filter.position_sigma*CELL_M:.2f} m · {live_sim.gnss_mode}\n{gps_text}")
-        with card2:
-            telemetry_card("GLOBAL PLANNER", f"{live_sim.planner_name} · α {live_sim.alpha:.2f} / β {live_sim.beta:.2f}\n{len(live_sim.path)} cells · {live_sim.plan_ms:.2f} ms\n{live_sim.expanded} nodes expanded")
-        with card3:
-            telemetry_card("LOCAL CONTROL", f"v {live_sim.actual_v:.2f} cells/s · ω {live_sim.actual_omega:.2f} rad/s\nDWA target {live_sim.target_v:.2f} · PID active\nEncoder Δ {live_sim.latest_encoder_distance_cells*CELL_M:.3f} m · gyro Δ {math.degrees(live_sim.latest_gyro_yaw_delta_rad):.2f}°")
-        with card4:
-            telemetry_card("MISSION HEALTH", f"Map {live_sim.observed_fraction*100:.0f}% observed · IoU {live_sim.map_iou:.2f}\n{live_sim.collisions} collision stops · {live_sim.replans} replans\nPose RMSE {live_sim.localization_rmse*CELL_M:.2f} m · step {live_sim.tick_count}")
+    with st.expander("ONBOARD SENSOR READINGS · VL53L5CX proxy and ultrasonic", expanded=False):
+        st.markdown('<div class="sensor-head">VL53L5CX proxy · ranges in metres</div>', unsafe_allow_html=True)
+        st.markdown(sensor_grid_html(live_sim), unsafe_allow_html=True)
+        sonar_values = [f"{live_sim.sensors.last_sonar[i]*CELL_M:.2f}" if live_sim.sensors.last_sonar_valid[i] else "—" for i in range(3)]
+        st.markdown(f'<div class="sonar">Sonar m&nbsp;&nbsp; L {sonar_values[0]} &nbsp; F {sonar_values[1]} &nbsp; R {sonar_values[2]}</div>', unsafe_allow_html=True)
 
-        with st.container(border=True):
-            maphead, mapmeta = st.columns([1, 2])
-            with maphead:
-                st.markdown('<div class="map-head" style="padding-left:5px">LOCAL OCCUPANCY MAP</div>', unsafe_allow_html=True)
-            with mapmeta:
-                st.markdown('<div class="map-head" style="justify-content:flex-end"><span class="map-meta">32 × 24 CELLS · 0.25 m RESOLUTION · RANGE-BASED UPDATES</span></div>', unsafe_allow_html=True)
-            st.image(map_image(live_sim, debug), use_container_width=True)
+    with st.container(border=True):
+        maphead, mapmeta = st.columns([1, 2])
+        with maphead:
+            st.markdown('<div class="map-head" style="padding-left:5px">LOCAL OCCUPANCY MAP</div>', unsafe_allow_html=True)
+        with mapmeta:
+            st.markdown('<div class="map-head" style="justify-content:flex-end"><span class="map-meta">32 × 24 CELLS · 0.25 m RESOLUTION · RANGE-BASED UPDATES</span></div>', unsafe_allow_html=True)
+        st.image(map_image(live_sim, debug), use_container_width=True)
 
-        if st.session_state.get("comparison"):
-            with st.expander("Planner comparison · same estimated-map snapshot", expanded=True):
-                st.caption("Fresh planner instances use the same start, goal, observed map and cost weights. Timing is local software time, not a hard real-time measurement.")
-                st.dataframe(st.session_state.comparison, hide_index=True, use_container_width=True)
+    if st.session_state.get("comparison"):
+        with st.expander("Planner comparison · same estimated-map snapshot", expanded=True):
+            st.caption("Fresh planner instances use the same start, goal, observed map and cost weights. Timing is local software time, not a hard real-time measurement.")
+            st.dataframe(st.session_state.comparison, hide_index=True, use_container_width=True)
 
-        if live_sim.log:
-            st.markdown(f'<div class="footer">SYNTHETIC SOFTWARE SIMULATION · STEP {live_sim.tick_count} · SEED {live_sim.seed} · NOT CONNECTED TO A PHYSICAL UGV</div>', unsafe_allow_html=True)
-        else:
-            st.markdown(f'<div class="footer">SYNTHETIC SOFTWARE SIMULATION · SEED {live_sim.seed} · NOT CONNECTED TO A PHYSICAL UGV</div>', unsafe_allow_html=True)
+    if live_sim.log:
+        st.markdown(f'<div class="footer">SYNTHETIC SOFTWARE SIMULATION · STEP {live_sim.tick_count} · SEED {live_sim.seed} · NOT CONNECTED TO A PHYSICAL UGV</div>', unsafe_allow_html=True)
+    else:
+        st.markdown(f'<div class="footer">SYNTHETIC SOFTWARE SIMULATION · SEED {live_sim.seed} · NOT CONNECTED TO A PHYSICAL UGV</div>', unsafe_allow_html=True)
 
-        if st.session_state.get("mission_running", False):
-            st.markdown("<div style='color:#91a2b8;font: .68rem DM Mono,monospace;margin-top:6px'>LIVE SIMULATION · press Start / Pause Mission to pause</div>", unsafe_allow_html=True)
-
-render_dashboard()
-
+    if st.session_state.get("mission_running", False):
+        st.markdown("<div style='color:#91a2b8;font: .68rem DM Mono,monospace;margin-top:6px'>LIVE SIMULATION · press Start / Pause Mission to pause</div>", unsafe_allow_html=True)
 render_dashboard()
 
